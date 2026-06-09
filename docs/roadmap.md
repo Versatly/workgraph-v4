@@ -29,6 +29,20 @@ Scope:
 - typed graph edge emission
 - orientation and CLI surfaces for graph issues and evidence gaps
 
+Current delivered floor in this repo:
+
+- evidence-aware thread completion enforced by `wg-thread`
+- full mission lifecycle (draft → planned → approved → active → validating →
+  completed, with non-terminal cancellation) enforced by `wg-mission` and
+  exposed CLI-first via `workgraph mission ...`
+- run lifecycle receipts enforced by `wg-dispatch` and exposed via
+  `workgraph run ...`
+- registry-driven company-context contract: typed reference fields, repeated
+  metadata query semantics, graph edge emission with provenance, and
+  reference-aware `show` browsing
+- status surfaces for graph issues, orphan nodes, thread evidence gaps, and
+  warning-first frontmatter contract drift with repair guidance
+
 ## Phase 3 - Trigger Plane
 
 Goal:

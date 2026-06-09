@@ -86,7 +86,10 @@ The CLI (`wg-cli`) is the **default interface** for all agents with shell access
 
 - live trigger execution loops
 - webhook ingress HTTP runtime
-- remote MCP/API server implementation
+- production/org-grade remote MCP/API server hardening (the minimal
+  developer-hosted HTTP and MCP stdio adapters described in `docs/roadmap.md`
+  Phase 4 are delivered; service-account rotation, approval workflows, and
+  org-grade credential management are not)
 - approval workflow execution
 - ergonomic nested authoring flows beyond direct markdown editing
 

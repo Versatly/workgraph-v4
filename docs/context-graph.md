@@ -68,6 +68,12 @@ Status surfaces should expose at least:
 - broken structured references (with edge kind + provenance)
 - orphan nodes (nodes with no inbound typed edges)
 - evidence contract gaps on coordination threads
+- frontmatter contract drift on persisted primitives (unknown fields, missing
+  required fields, malformed reference shapes) with actionable repair guidance
+
+Frontmatter drift reporting is warning-first: write paths enforce the registry
+contract strictly, while drift on already-persisted markdown is surfaced for
+repair instead of breaking reads.
 
 ## Authority Rules
 

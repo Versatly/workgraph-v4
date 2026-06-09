@@ -256,6 +256,19 @@ Mission planning is evidence-bearing by structure: milestones carry durable
 `thread_id` bindings so completion and progress are evaluated over concrete
 thread state rather than inferred from narrative text.
 
+Mission lifecycle rules:
+
+- completion is only reachable from `validating`, and only when every child
+  thread is `done`
+- cancellation is reachable from every non-terminal status and is idempotent
+  for already-cancelled missions
+- completed missions cannot be cancelled; completion is a terminal,
+  evidence-validated outcome
+
+The full lifecycle is exposed CLI-first through `workgraph mission
+create|plan|approve|start|validate|complete|cancel`, and mission mutations are
+audited ledger writes attributed to the invoking actor.
+
 ### Thread
 
 A thread is a scoped coordination workstream around a concrete problem or slice of work.
@@ -639,7 +652,7 @@ Remote governance contract in this pass:
 - hosted HTTP health and execution endpoints both require a valid bearer credential
 - every MCP stdio session is bound to exactly one tracked actor
 - `read` scope allows orientation and inspection commands only
-- `operate` scope allows coordination writes such as claim, complete, checkpoint, and run lifecycle mutations
+- `operate` scope allows coordination writes such as claim, complete, checkpoint, and mission/run lifecycle mutations
 - `admin` scope is required for broad create flows, actor registration, and trigger administration
 - remote callers may not impersonate a different actor than the credential/session binding
 - `workgraph connect` validates the remote actor binding before persisting the hosted profile locally
@@ -664,6 +677,9 @@ Coordination commands now include:
 - `workgraph actor list|show ...` — inspect durable actor registrations
 - `workgraph claim <thread-id>` — claim and activate a thread
 - `workgraph complete <thread-id>` — complete a thread with evidence validation
+- `workgraph mission create --title ... --objective ...` — create a draft mission with idempotent no-op and dry-run support
+- `workgraph mission plan <mission-id> --milestone id=title ...` — declare milestones and auto-create milestone threads
+- `workgraph mission approve|start|validate|complete|cancel <mission-id>` — transition mission lifecycle state with kernel-enforced semantics
 - `workgraph run create --title ... --thread-id ...` — create a bounded run receipt for one thread
 - `workgraph run start|complete|fail|cancel <run-id>` — transition run lifecycle state
 - `workgraph checkpoint --working-on ... --focus ...` — persist working context
@@ -673,10 +689,16 @@ Coordination commands now include:
 - `workgraph trigger ingest --source ... --event-id ... --event-name ...` — ingest a normalized internal or webhook-shaped event through the CLI
 - `workgraph mcp serve --actor-id ... [--access-scope ...]` — expose the CLI-first command surface as an actor-bound scoped MCP stdio session
 
-`workgraph status` also surfaces graph hygiene (`graph_issues`, `orphan_nodes`)
-and thread evidence gaps in both human and JSON output. Phase 3 also adds trigger
-health, recent trigger receipts, and pending trigger action counts to those
-orientation surfaces.
+`workgraph status` also surfaces graph hygiene (`graph_issues`, `orphan_nodes`),
+frontmatter contract drift (`frontmatter_issues`), and thread evidence gaps in
+both human and JSON output. Phase 3 also adds trigger health, recent trigger
+receipts, and pending trigger action counts to those orientation surfaces.
+
+Frontmatter hygiene uses a warning-first posture: write paths stay strictly
+validated against the registry contract, while drift on already-persisted
+markdown (unknown fields, missing required fields, malformed reference shapes)
+is reported through `status` with actionable repair guidance instead of
+breaking reads.
 
 ## Delegation And Handoff
 

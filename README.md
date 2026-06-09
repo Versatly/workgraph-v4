@@ -39,9 +39,9 @@ The current workspace encodes that durable foundation rather than only describin
 - audited kernel writes for threads, missions, runs, triggers, checkpoints, and CLI-created primitives
 - first-class thread, mission, run, trigger, checkpoint, and actor-lineage contracts in `wg-types`
 - evidence-bearing thread persistence in `wg-thread`
-- mission and run persistence in `wg-mission` and `wg-dispatch`, including mission planning/approval/validation states, milestone thread auto-creation, and run start/end timestamps
+- mission and run persistence in `wg-mission` and `wg-dispatch`, including the full mission lifecycle (planning, approval, validation, completion, and non-terminal cancellation), milestone thread auto-creation, and run start/end timestamps — all exposed CLI-first via `workgraph mission ...` and `workgraph run ...`
 - typed graph edges in `wg-graph`, including assignment, containment, evidence, trigger, reference, actor-lineage, and trigger-receipt edges derived from durable coordination state
-- orientation and CLI surfaces that expose evidence gaps, graph issues, coordination contracts, and full primitive discovery metadata
+- orientation and CLI surfaces that expose evidence gaps, graph issues, warning-first frontmatter drift signals with repair guidance, coordination contracts, and full primitive discovery metadata
 - trigger evaluation over normalized ledger, internal, and webhook event envelopes with durable `trigger_receipt` primitives for replay-safe planned follow-up actions
 
 This turn still does not implement live trigger execution loops or webhook ingress runtime, but it now includes a **minimal hosted HTTP adapter** for CLI-based remote access and a **minimal MCP stdio adapter** for cloud/tool-hosted agents. These surfaces remain intentionally thin wrappers over the same CLI/kernel contracts rather than independent business-logic layers, and remote credentials are now **actor-bound** and **scope-bound** (`read`, `operate`, `admin`) so remote writes stay durably attributable instead of acting as generic bearer sessions.
@@ -164,6 +164,25 @@ Examples:
 ```
 
 `workgraph show <type>/<id>` now includes inbound and outbound graph references so agents and humans can inspect where a company-context primitive is linked, assigned, contained, or mentioned. Prefer explicit typed references such as `person/pedro` or `team/platform` in structured fields and generated output; bare wiki-link ids remain supported when they resolve uniquely.
+
+`workgraph status` reports frontmatter contract drift on hand-edited markdown (unknown fields, missing required fields, malformed references) with per-field repair guidance, alongside graph issues, orphan nodes, evidence gaps, and trigger health.
+
+## Mission Lifecycle From The CLI
+
+Missions coordinate related threads and runs, and the full lifecycle is CLI-first:
+
+```bash
+workgraph mission create --title "Launch" --objective "Ship the launch safely."
+workgraph mission plan launch --milestone scoping="Scoping" --milestone verification="Verification"
+workgraph mission approve launch
+workgraph mission start launch
+workgraph claim launch-scoping && workgraph complete launch-scoping
+workgraph claim launch-verification && workgraph complete launch-verification
+workgraph mission validate launch
+workgraph mission complete launch
+```
+
+Planning auto-creates one evidence-bearing thread per milestone. Completion is kernel-enforced: a mission completes only from `validating` and only when every child thread is done. `workgraph mission cancel <id>` ends a mission from any non-terminal state; completed missions cannot be cancelled.
 
 ## Quality Gate
 

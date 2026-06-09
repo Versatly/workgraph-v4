@@ -1,11 +1,32 @@
 ---
 title: refactor: Normalize company-context frontmatter and reference browsing
 type: refactor
-status: active
+status: completed
 date: 2026-04-20
 ---
 
 # refactor: Normalize company-context frontmatter and reference browsing
+
+## Completion Note (2026-06-09)
+
+All six implementation units are delivered:
+
+- Units 1–5 landed with the company-context merge (PR #18): registry-driven
+  field semantics (`query_behavior`, `reference_types`, `graph_edge_kind`),
+  strict schema-aligned write validation, registry-driven graph edge emission
+  with provenance and broken-link reporting, repeated-field containment
+  queries, expanded `actor register` authoring, and reference-aware
+  inbound/outbound browsing in `show`.
+- Unit 6 landed afterwards: `wg-store::lint_primitive` provides a
+  warning-first frontmatter drift lint, and `workgraph status` surfaces
+  `frontmatter_issues` with per-field repair guidance alongside the existing
+  graph hygiene and evidence-gap signals.
+
+The open question about hard write errors for unknown fields was resolved in
+favor of strict validation on write paths (new writes are clean by
+construction) plus warning-first lint on read/status paths for hand-edited
+markdown. Orphan company-context seed nodes remain listed as orphans without
+special-casing; the signal proved low-noise in practice.
 
 ## Overview
 
@@ -141,7 +162,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 
 ## Implementation Units
 
-- [ ] **Unit 1: Reconcile the company-context contract across docs, tier-two models, and built-in registry fields**
+- [x] **Unit 1: Reconcile the company-context contract across docs, tier-two models, and built-in registry fields**
 
 **Goal:** Establish one canonical frontmatter contract for `org`, `team`, `person`, `client`, and `project` so the system no longer advertises a smaller schema than the type layer actually expects.
 
@@ -177,7 +198,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 **Verification:**
 - `workgraph schema` can describe the complete intended company-context frontmatter surface without drift against the type layer.
 
-- [ ] **Unit 2: Add registry-driven field semantics for clean validation and discovery**
+- [x] **Unit 2: Add registry-driven field semantics for clean validation and discovery**
 
 **Goal:** Teach the registry enough about field semantics that validation and discovery can distinguish plain metadata from repeated values and typed references.
 
@@ -213,7 +234,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 **Verification:**
 - Agents can inspect `workgraph schema` and understand not only field names but also which company-context fields are repeated or reference-bearing.
 
-- [ ] **Unit 3: Make company-context relationships first-class graph edges**
+- [x] **Unit 3: Make company-context relationships first-class graph edges**
 
 **Goal:** Ensure people, teams, orgs, clients, and projects participate in the typed graph through structured field-derived edges rather than only soft wiki-links.
 
@@ -252,7 +273,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 **Verification:**
 - Graph-derived navigation can answer company-context relationship questions without relying solely on body text wiki-links.
 
-- [ ] **Unit 4: Extend metadata query semantics for company-context browsing**
+- [x] **Unit 4: Extend metadata query semantics for company-context browsing**
 
 **Goal:** Let agents browse company-context metadata with useful filters instead of scalar-only exact matches.
 
@@ -288,7 +309,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 **Verification:**
 - An agent can answer common company-context browse questions using `workgraph query` without inventing ad hoc parsing.
 
-- [ ] **Unit 5: Unify person authoring and add reference-aware browsing in `show`**
+- [x] **Unit 5: Unify person authoring and add reference-aware browsing in `show`**
 
 **Goal:** Make `person` and other company-context primitives pleasant to create and inspect, including visible inbound and outbound references.
 
@@ -330,7 +351,7 @@ The core shape is to stop teaching each subsystem about company-context metadata
 **Verification:**
 - A user can create a person, inspect it, and immediately see where it is linked or mentioned without dropping into internal graph APIs.
 
-- [ ] **Unit 6: Add frontmatter and graph hygiene signals for company-context data**
+- [x] **Unit 6: Add frontmatter and graph hygiene signals for company-context data**
 
 **Goal:** Make frontmatter cleanliness and company-context reference quality visible in the same operational surfaces agents already use to orient themselves.
 
