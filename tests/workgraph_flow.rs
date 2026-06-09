@@ -381,3 +381,229 @@ async fn init_create_query_and_verify_ledger_chain() {
         .await
         .expect("ledger chain should remain valid");
 }
+
+#[tokio::test]
+async fn mission_cli_lifecycle_runs_draft_through_completion() {
+    let temp_dir = tempdir().expect("temporary directory should be created");
+
+    execute(["workgraph", "--json", "init"], temp_dir.path())
+        .await
+        .expect("workspace initialization should succeed");
+
+    let dry_run_output = execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "create",
+            "--title",
+            "Launch",
+            "--objective",
+            "Ship the launch safely.",
+            "--dry-run",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission dry-run should succeed");
+    let dry_run_json: serde_json::Value =
+        serde_json::from_str(&dry_run_output).expect("dry-run output should be valid JSON");
+    assert_eq!(dry_run_json["command"], "mission_create");
+    assert_eq!(dry_run_json["result"]["outcome"], "dry_run");
+    assert!(
+        !fs::try_exists(temp_dir.path().join("missions").join("launch.md"))
+            .await
+            .expect("dry-run existence check should succeed")
+    );
+
+    let create_output = execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "create",
+            "--title",
+            "Launch",
+            "--objective",
+            "Ship the launch safely.",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission create should succeed");
+    let create_json: serde_json::Value =
+        serde_json::from_str(&create_output).expect("create output should be valid JSON");
+    assert_eq!(create_json["success"], true);
+    assert_eq!(create_json["result"]["outcome"], "created");
+    assert_eq!(create_json["result"]["reference"], "mission/launch");
+    assert_eq!(create_json["result"]["mission"]["status"], "draft");
+    assert!(create_json["result"]["ledger_entry"]["hash"].is_string());
+
+    let repeat_output = execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "create",
+            "--title",
+            "Launch",
+            "--objective",
+            "Ship the launch safely.",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("repeated identical mission create should noop");
+    let repeat_json: serde_json::Value =
+        serde_json::from_str(&repeat_output).expect("noop output should be valid JSON");
+    assert_eq!(repeat_json["result"]["outcome"], "noop");
+
+    let plan_output = execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "plan",
+            "launch",
+            "--milestone",
+            "scoping=Scoping",
+            "--milestone",
+            "verification=Verification",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission plan should succeed");
+    let plan_json: serde_json::Value =
+        serde_json::from_str(&plan_output).expect("plan output should be valid JSON");
+    assert_eq!(plan_json["command"], "mission_plan");
+    assert_eq!(plan_json["result"]["mission"]["status"], "planned");
+    assert_eq!(plan_json["result"]["progress"]["total_threads"], 2);
+
+    execute(
+        ["workgraph", "--json", "mission", "approve", "launch"],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission approve should succeed");
+    execute(
+        ["workgraph", "--json", "mission", "start", "launch"],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission start should succeed");
+
+    for thread_id in ["launch-scoping", "launch-verification"] {
+        execute(["workgraph", "--json", "claim", thread_id], temp_dir.path())
+            .await
+            .expect("milestone thread should claim");
+        execute(
+            ["workgraph", "--json", "complete", thread_id],
+            temp_dir.path(),
+        )
+        .await
+        .expect("milestone thread should complete");
+    }
+
+    execute(
+        ["workgraph", "--json", "mission", "validate", "launch"],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission validate should succeed");
+    let complete_output = execute(
+        ["workgraph", "--json", "mission", "complete", "launch"],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission complete should succeed");
+    let complete_json: serde_json::Value =
+        serde_json::from_str(&complete_output).expect("complete output should be valid JSON");
+    assert_eq!(complete_json["command"], "mission_complete");
+    assert_eq!(complete_json["result"]["mission"]["status"], "completed");
+    assert_eq!(complete_json["result"]["progress"]["completed_threads"], 2);
+
+    execute(
+        ["workgraph", "--json", "mission", "cancel", "launch"],
+        temp_dir.path(),
+    )
+    .await
+    .expect_err("completed mission should reject cancellation");
+
+    verify_chain(temp_dir.path())
+        .await
+        .expect("ledger chain should remain valid");
+}
+
+#[tokio::test]
+async fn mission_cli_cancel_and_status_frontmatter_hygiene() {
+    let temp_dir = tempdir().expect("temporary directory should be created");
+
+    execute(["workgraph", "--json", "init"], temp_dir.path())
+        .await
+        .expect("workspace initialization should succeed");
+    execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "create",
+            "--title",
+            "Abandoned effort",
+            "--objective",
+            "An objective that will be cancelled.",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission create should succeed");
+
+    let cancel_output = execute(
+        [
+            "workgraph",
+            "--json",
+            "mission",
+            "cancel",
+            "abandoned-effort",
+        ],
+        temp_dir.path(),
+    )
+    .await
+    .expect("mission cancel should succeed");
+    let cancel_json: serde_json::Value =
+        serde_json::from_str(&cancel_output).expect("cancel output should be valid JSON");
+    assert_eq!(cancel_json["command"], "mission_cancel");
+    assert_eq!(cancel_json["result"]["mission"]["status"], "cancelled");
+
+    fs::create_dir_all(temp_dir.path().join("people"))
+        .await
+        .expect("people directory should exist");
+    fs::write(
+        temp_dir.path().join("people").join("drifted.md"),
+        "---\ntype: person\nid: drifted\ntitle: Drifted\nnickname: ped\n---\n",
+    )
+    .await
+    .expect("hand-edited person should be written");
+
+    let status_output = execute(["workgraph", "--json", "status"], temp_dir.path())
+        .await
+        .expect("status should succeed");
+    let status_json: serde_json::Value =
+        serde_json::from_str(&status_output).expect("status output should be valid JSON");
+    let frontmatter_issues = status_json["result"]["frontmatter_issues"]
+        .as_array()
+        .expect("frontmatter issues should be an array");
+    assert_eq!(frontmatter_issues.len(), 1);
+    assert_eq!(frontmatter_issues[0]["reference"], "person/drifted");
+    assert_eq!(frontmatter_issues[0]["field"], "nickname");
+    assert!(
+        frontmatter_issues[0]["fix"]
+            .as_str()
+            .expect("fix should be a string")
+            .contains("workgraph schema person")
+    );
+
+    verify_chain(temp_dir.path())
+        .await
+        .expect("ledger chain should remain valid");
+}

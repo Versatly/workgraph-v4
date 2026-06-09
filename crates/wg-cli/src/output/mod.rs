@@ -59,6 +59,10 @@ pub enum CommandOutput {
     Query(QueryOutput),
     /// Result of `workgraph show`.
     Show(ShowOutput),
+    /// Result of `workgraph mission create`.
+    MissionCreate(MissionCreateOutput),
+    /// Result of mission lifecycle transitions.
+    MissionLifecycle(MissionLifecycleOutput),
     /// Result of `workgraph run create`.
     RunCreate(RunCreateOutput),
     /// Result of run lifecycle transitions.
@@ -194,6 +198,8 @@ pub struct StatusOutput {
     pub graph_issues: Vec<GraphIssue>,
     /// Nodes with no inbound graph edges.
     pub orphan_nodes: Vec<GraphOrphan>,
+    /// Frontmatter contract drift found on persisted primitives.
+    pub frontmatter_issues: Vec<wg_store::FrontmatterLintIssue>,
     /// Threads that cannot yet complete because required evidence is missing.
     pub thread_evidence_gaps: Vec<ThreadEvidenceGap>,
     /// Health and replay metadata for active triggers.
@@ -307,6 +313,44 @@ pub struct CreateOutput {
     pub primitive: StoredPrimitive,
     /// The appended ledger entry corresponding to the creation event, when persisted.
     pub ledger_entry: Option<LedgerEntry>,
+}
+
+/// Structured outcome for `mission create` mutations.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissionCreateOutcome {
+    /// A new mission was persisted and ledgered.
+    Created,
+    /// The existing draft mission already matched the requested payload.
+    Noop,
+    /// A mission preview was returned without writing.
+    DryRun,
+}
+
+/// Output model produced by `workgraph mission create`.
+#[derive(Debug, Serialize)]
+pub struct MissionCreateOutput {
+    /// Whether this mission create call persisted state, noop'd, or was a dry-run preview.
+    pub outcome: MissionCreateOutcome,
+    /// The created mission reference in `mission/<id>` form.
+    pub reference: String,
+    /// The filesystem path where the mission primitive was stored or would be stored.
+    pub path: String,
+    /// The typed mission payload.
+    pub mission: wg_mission::Mission,
+    /// The appended ledger entry corresponding to the creation event, when persisted.
+    pub ledger_entry: Option<LedgerEntry>,
+}
+
+/// Output model produced by mission lifecycle commands.
+#[derive(Debug, Serialize)]
+pub struct MissionLifecycleOutput {
+    /// Human-readable lifecycle action label.
+    pub action: String,
+    /// Updated mission after the requested lifecycle transition.
+    pub mission: wg_mission::Mission,
+    /// Child thread completion progress for the mission.
+    pub progress: wg_mission::MissionProgress,
 }
 
 /// Structured outcome for `run create` mutations.
@@ -600,6 +644,16 @@ impl CommandOutput {
             Self::Create(_) => "create",
             Self::Query(_) => "query",
             Self::Show(_) => "show",
+            Self::MissionCreate(_) => "mission_create",
+            Self::MissionLifecycle(output) => match output.action.as_str() {
+                "Planned" => "mission_plan",
+                "Approved" => "mission_approve",
+                "Started" => "mission_start",
+                "Validating" => "mission_validate",
+                "Completed" => "mission_complete",
+                "Cancelled" => "mission_cancel",
+                _ => "mission_lifecycle",
+            },
             Self::RunCreate(_) => "run_create",
             Self::RunLifecycle(output) => match output.action.as_str() {
                 "Started" => "run_start",
@@ -643,6 +697,8 @@ impl CommandOutput {
             Self::Create(output) => serde_json::to_value(output),
             Self::Query(output) => serde_json::to_value(output),
             Self::Show(output) => serde_json::to_value(output),
+            Self::MissionCreate(output) => serde_json::to_value(output),
+            Self::MissionLifecycle(output) => serde_json::to_value(output),
             Self::RunCreate(output) => serde_json::to_value(output),
             Self::RunLifecycle(output) => serde_json::to_value(output),
             Self::TriggerValidate(output) => serde_json::to_value(output),
@@ -778,6 +834,49 @@ impl CommandOutput {
                 format!("workgraph query {}", output.primitive.frontmatter.r#type),
                 "workgraph status".to_owned(),
             ],
+            Self::MissionCreate(output) => vec![
+                format!(
+                    "workgraph mission plan {} --milestone <milestone-id>=\"<title>\"",
+                    output.mission.id
+                ),
+                format!("workgraph show {}", output.reference),
+                "workgraph query mission".to_owned(),
+            ],
+            Self::MissionLifecycle(output) => match output.mission.status {
+                wg_types::MissionStatus::Draft => vec![
+                    format!(
+                        "workgraph mission plan {} --milestone <milestone-id>=\"<title>\"",
+                        output.mission.id
+                    ),
+                    format!("workgraph show mission/{}", output.mission.id),
+                ],
+                wg_types::MissionStatus::Planned => vec![
+                    format!("workgraph mission approve {}", output.mission.id),
+                    format!("workgraph show mission/{}", output.mission.id),
+                ],
+                wg_types::MissionStatus::Approved => vec![
+                    format!("workgraph mission start {}", output.mission.id),
+                    format!("workgraph show mission/{}", output.mission.id),
+                ],
+                wg_types::MissionStatus::Active => vec![
+                    "workgraph claim <thread-id>".to_owned(),
+                    format!("workgraph mission validate {}", output.mission.id),
+                    format!("workgraph show mission/{}", output.mission.id),
+                ],
+                wg_types::MissionStatus::Validating => vec![
+                    format!("workgraph mission complete {}", output.mission.id),
+                    "workgraph status".to_owned(),
+                ],
+                wg_types::MissionStatus::Blocked => vec![
+                    format!("workgraph show mission/{}", output.mission.id),
+                    "workgraph status".to_owned(),
+                ],
+                wg_types::MissionStatus::Completed | wg_types::MissionStatus::Cancelled => vec![
+                    format!("workgraph show mission/{}", output.mission.id),
+                    "workgraph query mission".to_owned(),
+                    "workgraph ledger --last 10".to_owned(),
+                ],
+            },
             Self::RunCreate(output) => vec![
                 format!("workgraph show {}", output.reference),
                 "workgraph query run".to_owned(),

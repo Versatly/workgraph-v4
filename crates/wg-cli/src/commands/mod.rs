@@ -10,6 +10,7 @@ mod create;
 mod init;
 mod invite;
 mod ledger;
+mod mission;
 mod onboard;
 mod query;
 mod run;
@@ -21,7 +22,9 @@ mod thread_complete;
 mod trigger;
 
 use crate::app::AppContext;
-use crate::args::{ActorCommand, Command, InviteCommand, McpCommand, RunCommand, TriggerCommand};
+use crate::args::{
+    ActorCommand, Command, InviteCommand, McpCommand, MissionCommand, RunCommand, TriggerCommand,
+};
 use crate::output::CommandOutput;
 
 /// Executes the selected CLI command using the shared application context.
@@ -108,6 +111,46 @@ pub async fn execute(app: &AppContext, command: Command) -> anyhow::Result<Comma
         Command::Show { reference } => {
             Ok(CommandOutput::Show(show::handle(app, &reference).await?))
         }
+        Command::Mission { command } => match command {
+            MissionCommand::Create {
+                title,
+                objective,
+                id,
+                dry_run,
+            } => Ok(CommandOutput::MissionCreate(
+                mission::create(
+                    app,
+                    mission::MissionCreateArgs {
+                        title,
+                        objective,
+                        id,
+                        dry_run,
+                    },
+                )
+                .await?,
+            )),
+            MissionCommand::Plan {
+                mission_id,
+                milestones,
+            } => Ok(CommandOutput::MissionLifecycle(
+                mission::plan(app, &mission_id, &milestones).await?,
+            )),
+            MissionCommand::Approve { mission_id } => Ok(CommandOutput::MissionLifecycle(
+                mission::approve(app, &mission_id).await?,
+            )),
+            MissionCommand::Start { mission_id } => Ok(CommandOutput::MissionLifecycle(
+                mission::start(app, &mission_id).await?,
+            )),
+            MissionCommand::Validate { mission_id } => Ok(CommandOutput::MissionLifecycle(
+                mission::validate(app, &mission_id).await?,
+            )),
+            MissionCommand::Complete { mission_id } => Ok(CommandOutput::MissionLifecycle(
+                mission::complete(app, &mission_id).await?,
+            )),
+            MissionCommand::Cancel { mission_id } => Ok(CommandOutput::MissionLifecycle(
+                mission::cancel(app, &mission_id).await?,
+            )),
+        },
         Command::Run { command } => match command {
             RunCommand::Create {
                 title,

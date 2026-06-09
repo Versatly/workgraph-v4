@@ -19,4 +19,4 @@ pub use io::{
 };
 pub use query::query_primitives;
 pub use registry::load_workspace_registry;
-pub use validate::validate_primitive;
+pub use validate::{FrontmatterLintIssue, lint_primitive, validate_primitive};

@@ -249,6 +249,15 @@ pub enum Command {
         /// The primitive reference in `<type>/<id>` form.
         reference: String,
     },
+    /// Manages mission lifecycle transitions from draft through completion.
+    #[command(
+        after_help = "Examples:\n  workgraph mission create --title \"Launch\" --objective \"Ship the launch safely.\"\n  workgraph mission plan launch --milestone scoping=\"Scoping\" --milestone verification=\"Verification\"\n  workgraph mission approve launch\n  workgraph --json mission complete launch"
+    )]
+    Mission {
+        /// Mission-specific subcommand to execute.
+        #[command(subcommand)]
+        command: MissionCommand,
+    },
     /// Manages durable run receipts and run lifecycle transitions.
     #[command(
         after_help = "Examples:\n  workgraph run create --title \"Cursor pass\" --thread-id thread-1\n  workgraph run start cursor-pass\n  workgraph --json run complete cursor-pass --summary \"Finished implementation\""
@@ -290,6 +299,7 @@ impl Command {
             Self::Create { .. } => "create",
             Self::Query { .. } => "query",
             Self::Show { .. } => "show",
+            Self::Mission { command } => command.name(),
             Self::Run { command } => command.name(),
             Self::Trigger { command } => command.name(),
             Self::Actor { command } => command.name(),
@@ -332,6 +342,7 @@ impl Command {
             Self::Claim { .. }
             | Self::Complete { .. }
             | Self::Checkpoint { .. }
+            | Self::Mission { .. }
             | Self::Run { .. } => RemoteAccessScope::Operate,
             Self::Create { .. } => RemoteAccessScope::Admin,
             Self::Trigger { command } => match command {
@@ -350,6 +361,96 @@ impl Command {
                     RemoteAccessScope::Admin
                 }
             },
+        }
+    }
+}
+
+/// Supported `workgraph mission` lifecycle subcommands.
+#[derive(Debug, Subcommand)]
+pub enum MissionCommand {
+    /// Creates a new draft mission with a durable objective.
+    #[command(
+        after_help = "Examples:\n  workgraph mission create --title \"Launch\" --objective \"Ship the launch safely.\"\n  workgraph mission create --title \"Launch\" --objective \"Ship it.\" --id launch-q3\n  workgraph --json mission create --title \"Launch\" --objective \"Ship it.\" --dry-run"
+    )]
+    Create {
+        /// Human-readable mission title.
+        #[arg(long)]
+        title: String,
+        /// Durable mission objective stored as the markdown body.
+        #[arg(long)]
+        objective: String,
+        /// Stable mission identifier. Defaults to a slug derived from the title.
+        #[arg(long)]
+        id: Option<String>,
+        /// Previews the mission without persisting it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Plans a mission by declaring milestones that auto-create milestone threads.
+    #[command(
+        after_help = "Examples:\n  workgraph mission plan launch --milestone scoping=\"Scoping\" --milestone verification=\"Verification\"\n  workgraph --json mission plan launch --milestone rollout=\"Rollout\""
+    )]
+    Plan {
+        /// Stable mission identifier.
+        mission_id: String,
+        /// Mission milestone expressed as `<milestone-id>=<title>`.
+        #[arg(long = "milestone", value_parser = parse_key_value_input)]
+        milestones: Vec<KeyValueInput>,
+    },
+    /// Approves a planned mission.
+    #[command(
+        after_help = "Examples:\n  workgraph mission approve launch\n  workgraph --json mission approve launch"
+    )]
+    Approve {
+        /// Stable mission identifier.
+        mission_id: String,
+    },
+    /// Starts an approved mission.
+    #[command(
+        after_help = "Examples:\n  workgraph mission start launch\n  workgraph --json mission start launch"
+    )]
+    Start {
+        /// Stable mission identifier.
+        mission_id: String,
+    },
+    /// Marks a mission as validating completion readiness.
+    #[command(
+        after_help = "Examples:\n  workgraph mission validate launch\n  workgraph --json mission validate launch"
+    )]
+    Validate {
+        /// Stable mission identifier.
+        mission_id: String,
+    },
+    /// Completes a validating mission once every child thread is done.
+    #[command(
+        after_help = "Examples:\n  workgraph mission complete launch\n  workgraph --json mission complete launch"
+    )]
+    Complete {
+        /// Stable mission identifier.
+        mission_id: String,
+    },
+    /// Cancels a mission from any non-terminal lifecycle status.
+    #[command(
+        after_help = "Examples:\n  workgraph mission cancel launch\n  workgraph --json mission cancel launch"
+    )]
+    Cancel {
+        /// Stable mission identifier.
+        mission_id: String,
+    },
+}
+
+impl MissionCommand {
+    /// Returns the stable command name associated with this parsed mission subcommand.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "mission_create",
+            Self::Plan { .. } => "mission_plan",
+            Self::Approve { .. } => "mission_approve",
+            Self::Start { .. } => "mission_start",
+            Self::Validate { .. } => "mission_validate",
+            Self::Complete { .. } => "mission_complete",
+            Self::Cancel { .. } => "mission_cancel",
         }
     }
 }

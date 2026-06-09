@@ -3,6 +3,7 @@ use wg_error::Result;
 use wg_ledger::{LedgerCursor, LedgerReader};
 use wg_mission::Mission;
 use wg_paths::WorkspacePath;
+use wg_store::{FrontmatterLintIssue, lint_primitive, list_primitives, load_workspace_registry};
 use wg_thread::Thread;
 use wg_trigger::{Trigger, TriggerReceipt};
 use wg_types::{GraphEdgeKind, GraphEdgeSource, LedgerEntry, TriggerPlanDecision};
@@ -29,6 +30,19 @@ pub(crate) async fn load_ledger_entries(workspace: &WorkspacePath) -> Result<Vec
     let reader = LedgerReader::new(workspace.as_path().to_path_buf());
     let (entries, _) = reader.read_from(LedgerCursor::default()).await?;
     Ok(entries)
+}
+
+pub(crate) async fn load_frontmatter_issues(
+    workspace: &WorkspacePath,
+) -> Result<Vec<FrontmatterLintIssue>> {
+    let registry = load_workspace_registry(workspace).await?;
+    let mut issues = Vec::new();
+    for primitive_type in registry.list_types() {
+        for primitive in list_primitives(workspace, &primitive_type.name).await? {
+            issues.extend(lint_primitive(&registry, &primitive));
+        }
+    }
+    Ok(issues)
 }
 
 pub(crate) async fn load_thread_evidence_gaps(

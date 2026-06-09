@@ -190,40 +190,6 @@ pub fn capabilities_catalog() -> CapabilitiesCatalog {
                 ],
             ),
             capability(
-                "invite create",
-                "Create an actor-bound hosted invite credential and print the invited agent's connect command.",
-                vec![],
-                &[
-                    global_flags[0],
-                    global_flags[1],
-                    "--label <label>",
-                    "--actor-id <actor-id>",
-                    "--server <url>",
-                    "--access-scope <read|operate|admin>",
-                ],
-                vec![
-                    "workgraph invite create --label openclaw --actor-id agent:pedro-openclaw --server http://127.0.0.1:8787 --json",
-                    "workgraph invite create --label hermes --actor-id agent:pedro-hermes --server https://wg.example.com --access-scope operate",
-                ],
-            ),
-            capability(
-                "invite list",
-                "List hosted invite credentials without revealing raw tokens.",
-                vec![],
-                &global_flags,
-                vec!["workgraph invite list --json", "workgraph invite list"],
-            ),
-            capability(
-                "invite revoke",
-                "Revoke one hosted invite credential by label or id.",
-                vec!["<label-or-id>"],
-                &global_flags,
-                vec![
-                    "workgraph invite revoke openclaw --json",
-                    "workgraph invite revoke invite-openclaw",
-                ],
-            ),
-            capability(
                 "actor list",
                 "List registered person and agent actors in the active workspace.",
                 vec![],
@@ -303,6 +269,88 @@ pub fn capabilities_catalog() -> CapabilitiesCatalog {
                     "workgraph ledger --json",
                     "workgraph ledger --last 20",
                     "workgraph ledger --last 5 --json",
+                ],
+            ),
+            capability(
+                "mission create",
+                "Create a draft mission with a durable objective, with idempotent no-op and dry-run support.",
+                vec![],
+                &[
+                    global_flags[0],
+                    global_flags[1],
+                    "--title \"<title>\"",
+                    "--objective \"<objective>\"",
+                    "--id <mission-id>",
+                    "--dry-run",
+                ],
+                vec![
+                    "workgraph mission create --title \"Launch\" --objective \"Ship the launch safely.\" --json",
+                    "workgraph mission create --title \"Launch\" --objective \"Ship it.\" --id launch-q3",
+                    "workgraph mission create --title \"Launch\" --objective \"Ship it.\" --dry-run --json",
+                ],
+            ),
+            capability(
+                "mission plan",
+                "Plan a mission with milestones; each milestone auto-creates an evidence-bearing thread.",
+                vec!["<mission-id>"],
+                &[
+                    global_flags[0],
+                    global_flags[1],
+                    "--milestone <milestone-id>=<title>",
+                ],
+                vec![
+                    "workgraph mission plan launch --milestone scoping=\"Scoping\" --milestone verification=\"Verification\" --json",
+                    "workgraph mission plan launch --milestone rollout=\"Rollout\"",
+                ],
+            ),
+            capability(
+                "mission approve",
+                "Approve a planned mission so execution can start.",
+                vec!["<mission-id>"],
+                &global_flags,
+                vec![
+                    "workgraph mission approve launch --json",
+                    "workgraph mission approve launch",
+                ],
+            ),
+            capability(
+                "mission start",
+                "Start an approved mission.",
+                vec!["<mission-id>"],
+                &global_flags,
+                vec![
+                    "workgraph mission start launch --json",
+                    "workgraph mission start launch",
+                ],
+            ),
+            capability(
+                "mission validate",
+                "Mark an active mission as validating completion readiness.",
+                vec!["<mission-id>"],
+                &global_flags,
+                vec![
+                    "workgraph mission validate launch --json",
+                    "workgraph mission validate launch",
+                ],
+            ),
+            capability(
+                "mission complete",
+                "Complete a validating mission once every child thread is done.",
+                vec!["<mission-id>"],
+                &global_flags,
+                vec![
+                    "workgraph mission complete launch --json",
+                    "workgraph mission complete launch",
+                ],
+            ),
+            capability(
+                "mission cancel",
+                "Cancel a mission from any non-terminal lifecycle status.",
+                vec!["<mission-id>"],
+                &global_flags,
+                vec![
+                    "workgraph mission cancel launch --json",
+                    "workgraph mission cancel launch",
                 ],
             ),
             capability(

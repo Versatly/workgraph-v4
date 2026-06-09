@@ -7,10 +7,11 @@ use serde_yaml::Value;
 use super::{
     ActorListOutput, ActorRegisterOutput, ActorShowOutput, CapabilitiesOutput, CheckpointOutput,
     CommandOutput, ConnectOutput, CreateOutcome, CreateOutput, GraphReferenceOutput, InitOutput,
-    InviteCreateOutput, InviteListOutput, InviteRevokeOutput, LedgerOutput, QueryOutput,
-    RunCreateOutcome, RunCreateOutput, RunLifecycleOutput, SchemaOutput, ShowOutput, StatusOutput,
-    ThreadClaimOutput, ThreadCompleteOutput, TriggerIngestOutput, TriggerReplayOutput,
-    TriggerValidateOutput, WhoamiOutput,
+    InviteCreateOutput, InviteListOutput, InviteRevokeOutput, LedgerOutput, MissionCreateOutcome,
+    MissionCreateOutput, MissionLifecycleOutput, QueryOutput, RunCreateOutcome, RunCreateOutput,
+    RunLifecycleOutput, SchemaOutput, ShowOutput, StatusOutput, ThreadClaimOutput,
+    ThreadCompleteOutput, TriggerIngestOutput, TriggerReplayOutput, TriggerValidateOutput,
+    WhoamiOutput,
 };
 
 /// Renders a structured command output to human-readable text.
@@ -37,6 +38,8 @@ pub fn render(output: &CommandOutput, next_actions: &[String]) -> String {
         CommandOutput::InviteList(output) => render_invite_list(output),
         CommandOutput::InviteRevoke(output) => render_invite_revoke(output),
         CommandOutput::Create(output) => render_create(output),
+        CommandOutput::MissionCreate(output) => render_mission_create(output),
+        CommandOutput::MissionLifecycle(output) => render_mission_lifecycle(output),
         CommandOutput::RunCreate(output) => render_run_create(output),
         CommandOutput::RunLifecycle(output) => render_run_lifecycle(output),
         CommandOutput::TriggerValidate(output) => render_trigger_validate(output),
@@ -357,6 +360,24 @@ fn render_status(output: &StatusOutput) -> String {
         }
     }
 
+    let _ = writeln!(rendered, "Frontmatter issues:");
+    if output.frontmatter_issues.is_empty() {
+        let _ = writeln!(rendered, "- none");
+    } else {
+        for issue in &output.frontmatter_issues {
+            let field = issue
+                .field
+                .as_deref()
+                .map(|field| format!(" [{field}]"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                rendered,
+                "- {}{field} {} (fix: {})",
+                issue.reference, issue.reason, issue.fix
+            );
+        }
+    }
+
     rendered.trim_end().to_owned()
 }
 
@@ -518,6 +539,48 @@ fn render_invite_revoke(output: &InviteRevokeOutput) -> String {
     let _ = writeln!(rendered, "credential_id: {}", output.credential.id);
     let _ = writeln!(rendered, "actor_id: {}", output.credential.actor_id);
     let _ = writeln!(rendered, "credentials: {}", output.credentials_path);
+    rendered.trim_end().to_owned()
+}
+
+fn render_mission_create(output: &MissionCreateOutput) -> String {
+    let mut rendered = String::new();
+    let action = match output.outcome {
+        MissionCreateOutcome::Created => "Created",
+        MissionCreateOutcome::Noop => "No-op (already exists)",
+        MissionCreateOutcome::DryRun => "Dry run preview",
+    };
+    let _ = writeln!(rendered, "{action} mission: {}", output.reference);
+    let _ = writeln!(rendered, "title: {}", output.mission.title);
+    let _ = writeln!(rendered, "status: {}", output.mission.status.as_str());
+    let _ = writeln!(rendered, "Path: {}", output.path);
+    if let Some(ledger_entry) = &output.ledger_entry {
+        let _ = writeln!(rendered, "Ledger hash: {}", ledger_entry.hash);
+    } else {
+        let _ = writeln!(rendered, "Ledger hash: n/a");
+    }
+    rendered.trim_end().to_owned()
+}
+
+fn render_mission_lifecycle(output: &MissionLifecycleOutput) -> String {
+    let mut rendered = String::new();
+    let _ = writeln!(rendered, "{} mission: {}", output.action, output.mission.id);
+    let _ = writeln!(rendered, "title: {}", output.mission.title);
+    let _ = writeln!(rendered, "status: {}", output.mission.status.as_str());
+    let _ = writeln!(
+        rendered,
+        "threads: {}/{} complete",
+        output.progress.completed_threads, output.progress.total_threads
+    );
+    if !output.mission.milestones.is_empty() {
+        let _ = writeln!(rendered, "milestones:");
+        for milestone in &output.mission.milestones {
+            let _ = writeln!(
+                rendered,
+                "- {} — {} (thread/{})",
+                milestone.id, milestone.title, milestone.thread_id
+            );
+        }
+    }
     rendered.trim_end().to_owned()
 }
 

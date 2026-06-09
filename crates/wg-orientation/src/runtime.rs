@@ -23,6 +23,8 @@ pub struct WorkspaceStatus {
     pub graph_issues: Vec<GraphIssue>,
     /// Primitives with no inbound graph edges.
     pub orphan_nodes: Vec<GraphOrphan>,
+    /// Frontmatter contract drift found on persisted primitives.
+    pub frontmatter_issues: Vec<wg_store::FrontmatterLintIssue>,
     /// Threads with unsatisfied required exit criteria.
     pub thread_evidence_gaps: Vec<ThreadEvidenceGap>,
     /// Trigger health summaries recorded for active and draft trigger subscriptions.
@@ -189,9 +191,30 @@ mod tests {
             .await
             .expect("ledger append should succeed");
 
+        tokio::fs::create_dir_all(temp_dir.path().join("people"))
+            .await
+            .expect("people directory should be created");
+        tokio::fs::write(
+            temp_dir.path().join("people/drifted.md"),
+            "---\ntype: person\nid: drifted\ntitle: Drifted\nnickname: ped\n---\n",
+        )
+        .await
+        .expect("hand-edited person should be written");
+
         let snapshot = status(&workspace).await.expect("status should load");
         assert_eq!(snapshot.type_counts.get("decision"), Some(&1));
         assert_eq!(snapshot.type_counts.get("thread"), Some(&1));
+        assert_eq!(snapshot.frontmatter_issues.len(), 1);
+        assert_eq!(snapshot.frontmatter_issues[0].reference, "person/drifted");
+        assert_eq!(
+            snapshot.frontmatter_issues[0].field.as_deref(),
+            Some("nickname")
+        );
+        assert!(
+            snapshot.frontmatter_issues[0]
+                .fix
+                .contains("workgraph schema person")
+        );
         assert_eq!(snapshot.recent_activity.len(), 1);
         assert_eq!(snapshot.recent_activity[0].reference, "decision/alpha");
         assert!(!snapshot.graph_issues.is_empty());

@@ -6,7 +6,7 @@ use wg_paths::WorkspacePath;
 use wg_policy::{PolicyAction, PolicyContext, PolicyDecision, evaluate as evaluate_policy};
 use wg_store::AuditedWriteRequest;
 use wg_trigger::ingest_ledger_entry;
-use wg_types::{LedgerOp, MissionMilestone, MissionStatus, ThreadStatus};
+use wg_types::{ActorId, LedgerOp, MissionMilestone, MissionStatus, ThreadStatus};
 
 use crate::{
     MISSION_TYPE, Mission, MissionMilestoneInput, load_mission, save_mission_with_audit,
@@ -18,16 +18,34 @@ use crate::{
 /// This service is the contract boundary for mission mutations. It owns
 /// operation-specific validation, policy evaluation, audited persistence, and
 /// the future hook point for trigger-aware follow-up behavior.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct MissionMutationService<'a> {
     workspace: &'a WorkspacePath,
+    actor: Option<ActorId>,
 }
 
 impl<'a> MissionMutationService<'a> {
     /// Creates a new mission mutation service for a workspace.
     #[must_use]
     pub fn new(workspace: &'a WorkspacePath) -> Self {
-        Self { workspace }
+        Self {
+            workspace,
+            actor: None,
+        }
+    }
+
+    /// Attributes audited mission writes to a specific tracked actor.
+    ///
+    /// When no actor is declared, mutations remain attributed to the durable
+    /// system actor.
+    #[must_use]
+    pub fn with_actor(mut self, actor: ActorId) -> Self {
+        self.actor = Some(actor);
+        self
+    }
+
+    fn audit_actor(&self) -> ActorId {
+        self.actor.clone().unwrap_or_else(system_actor)
     }
 
     /// Creates and persists a new mission.
@@ -35,7 +53,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when required fields are invalid or persistence fails.
-    pub async fn create_mission(self, id: &str, title: &str, objective: &str) -> Result<Mission> {
+    pub async fn create_mission(&self, id: &str, title: &str, objective: &str) -> Result<Mission> {
         if id.trim().is_empty() {
             return Err(WorkgraphError::ValidationError(
                 "mission id must not be empty".to_owned(),
@@ -67,7 +85,7 @@ impl<'a> MissionMutationService<'a> {
         };
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Create)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Create)
                 .with_note(format!("Created mission '{}'", mission.id)),
         )
         .await?;
@@ -150,7 +168,7 @@ impl<'a> MissionMutationService<'a> {
 
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update)
                 .with_note(format!("Planned mission '{}'", mission.id)),
         )
         .await?;
@@ -162,7 +180,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the transition is invalid or persistence fails.
-    pub async fn approve_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn approve_mission(&self, mission_id: &str) -> Result<Mission> {
         let mut mission = load_mission(self.workspace, mission_id).await?;
         match mission.status {
             MissionStatus::Planned | MissionStatus::Approved => {}
@@ -184,7 +202,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update)
                 .with_note(format!("Approved mission '{}'", mission.id)),
         )
         .await?;
@@ -196,7 +214,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the transition is invalid or persistence fails.
-    pub async fn start_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn start_mission(&self, mission_id: &str) -> Result<Mission> {
         let mut mission = load_mission(self.workspace, mission_id).await?;
         match mission.status {
             MissionStatus::Approved | MissionStatus::Active => {}
@@ -213,7 +231,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Start)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Start)
                 .with_note(format!("Started mission '{}'", mission.id)),
         )
         .await?;
@@ -225,7 +243,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the transition is invalid or persistence fails.
-    pub async fn validate_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn validate_mission(&self, mission_id: &str) -> Result<Mission> {
         let mut mission = load_mission(self.workspace, mission_id).await?;
         match mission.status {
             MissionStatus::Active | MissionStatus::Validating => {}
@@ -242,7 +260,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update)
                 .with_note(format!("Validating mission '{}'", mission.id)),
         )
         .await?;
@@ -254,7 +272,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when mission start fails.
-    pub async fn activate_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn activate_mission(&self, mission_id: &str) -> Result<Mission> {
         self.start_mission(mission_id).await
     }
 
@@ -263,7 +281,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the transition is invalid or persistence fails.
-    pub async fn block_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn block_mission(&self, mission_id: &str) -> Result<Mission> {
         let mut mission = load_mission(self.workspace, mission_id).await?;
         match mission.status {
             MissionStatus::Draft
@@ -283,7 +301,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update)
                 .with_note(format!("Blocked mission '{}'", mission.id)),
         )
         .await?;
@@ -295,7 +313,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the transition is invalid or persistence fails.
-    pub async fn complete_mission(self, mission_id: &str) -> Result<Mission> {
+    pub async fn complete_mission(&self, mission_id: &str) -> Result<Mission> {
         let mut mission = load_mission(self.workspace, mission_id).await?;
         match mission.status {
             MissionStatus::Completed => {}
@@ -337,8 +355,45 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Done)
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Done)
                 .with_note(format!("Completed mission '{}'", mission.id)),
+        )
+        .await?;
+        Ok(mission)
+    }
+
+    /// Marks a mission cancelled.
+    ///
+    /// Cancellation is allowed from every non-terminal lifecycle status and is
+    /// idempotent for already-cancelled missions. Completed missions cannot be
+    /// cancelled because completion is a terminal, evidence-validated state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transition is invalid or persistence fails.
+    pub async fn cancel_mission(&self, mission_id: &str) -> Result<Mission> {
+        let mut mission = load_mission(self.workspace, mission_id).await?;
+        match mission.status {
+            MissionStatus::Cancelled => {}
+            MissionStatus::Completed => {
+                return Err(WorkgraphError::ValidationError(format!(
+                    "mission '{mission_id}' cannot be cancelled from status '{}'",
+                    mission.status.as_str()
+                )));
+            }
+            MissionStatus::Draft
+            | MissionStatus::Planned
+            | MissionStatus::Approved
+            | MissionStatus::Active
+            | MissionStatus::Validating
+            | MissionStatus::Blocked => {
+                mission.status = MissionStatus::Cancelled;
+            }
+        }
+        self.persist(
+            &mission,
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Cancel)
+                .with_note(format!("Cancelled mission '{}'", mission.id)),
         )
         .await?;
         Ok(mission)
@@ -349,7 +404,11 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the thread identifier is invalid or persistence fails.
-    pub async fn add_thread_to_mission(self, mission_id: &str, thread_id: &str) -> Result<Mission> {
+    pub async fn add_thread_to_mission(
+        &self,
+        mission_id: &str,
+        thread_id: &str,
+    ) -> Result<Mission> {
         if thread_id.trim().is_empty() {
             return Err(WorkgraphError::ValidationError(
                 "thread id must not be empty".to_owned(),
@@ -361,7 +420,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update).with_note(format!(
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update).with_note(format!(
                 "Attached thread '{}' to mission '{}'",
                 thread_id, mission.id
             )),
@@ -375,7 +434,7 @@ impl<'a> MissionMutationService<'a> {
     /// # Errors
     ///
     /// Returns an error when the run identifier is invalid or persistence fails.
-    pub async fn add_run_to_mission(self, mission_id: &str, run_id: &str) -> Result<Mission> {
+    pub async fn add_run_to_mission(&self, mission_id: &str, run_id: &str) -> Result<Mission> {
         if run_id.trim().is_empty() {
             return Err(WorkgraphError::ValidationError(
                 "run id must not be empty".to_owned(),
@@ -387,7 +446,7 @@ impl<'a> MissionMutationService<'a> {
         }
         self.persist(
             &mission,
-            AuditedWriteRequest::new(system_actor(), LedgerOp::Update).with_note(format!(
+            AuditedWriteRequest::new(self.audit_actor(), LedgerOp::Update).with_note(format!(
                 "Attached run '{}' to mission '{}'",
                 run_id, mission.id
             )),
@@ -396,13 +455,13 @@ impl<'a> MissionMutationService<'a> {
         Ok(mission)
     }
 
-    async fn persist(self, mission: &Mission, audit: AuditedWriteRequest) -> Result<()> {
+    async fn persist(&self, mission: &Mission, audit: AuditedWriteRequest) -> Result<()> {
         self.authorize(mission.id.as_str(), &audit).await?;
         let ledger_entry = save_mission_with_audit(self.workspace, mission, audit.clone()).await?;
         self.after_mutation(mission, &audit, &ledger_entry).await
     }
 
-    async fn authorize(self, mission_id: &str, audit: &AuditedWriteRequest) -> Result<()> {
+    async fn authorize(&self, mission_id: &str, audit: &AuditedWriteRequest) -> Result<()> {
         let action = policy_action_for(audit.op);
         let decision = evaluate_policy(
             self.workspace,
@@ -423,7 +482,7 @@ impl<'a> MissionMutationService<'a> {
     }
 
     async fn after_mutation(
-        self,
+        &self,
         _mission: &Mission,
         _audit: &AuditedWriteRequest,
         ledger_entry: &wg_types::LedgerEntry,
@@ -433,7 +492,7 @@ impl<'a> MissionMutationService<'a> {
     }
 
     async fn ensure_milestone_thread(
-        self,
+        &self,
         mission_id: &str,
         thread_id: &str,
         title: &str,

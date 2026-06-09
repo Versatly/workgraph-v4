@@ -54,7 +54,7 @@ impl MissionPlan {
 }
 
 /// Progress summary for a mission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct MissionProgress {
     /// Number of completed child threads.
     pub completed_threads: usize,
@@ -178,6 +178,17 @@ pub async fn block_mission(workspace: &WorkspacePath, mission_id: &str) -> Resul
 pub async fn complete_mission(workspace: &WorkspacePath, mission_id: &str) -> Result<Mission> {
     MissionMutationService::new(workspace)
         .complete_mission(mission_id)
+        .await
+}
+
+/// Marks a mission cancelled.
+///
+/// # Errors
+///
+/// Returns an error when the transition is invalid or persistence fails.
+pub async fn cancel_mission(workspace: &WorkspacePath, mission_id: &str) -> Result<Mission> {
+    MissionMutationService::new(workspace)
+        .cancel_mission(mission_id)
         .await
 }
 
@@ -398,8 +409,9 @@ mod tests {
     use wg_types::{ActorId, LedgerOp, Registry, ThreadStatus};
 
     use crate::{
-        MissionMilestoneInput, MissionStatus, approve_mission, complete_mission, create_mission,
-        mission_progress, plan_mission, start_mission, validate_mission,
+        MissionMilestoneInput, MissionMutationService, MissionStatus, approve_mission,
+        cancel_mission, complete_mission, create_mission, mission_progress, plan_mission,
+        start_mission, validate_mission,
     };
 
     fn thread(id: &str, status: ThreadStatus) -> StoredPrimitive {
@@ -591,6 +603,85 @@ mod tests {
             .expect("mission progress should compute");
         assert_eq!(progress.completed_threads, 1);
         assert_eq!(progress.total_threads, 3);
+    }
+
+    #[tokio::test]
+    async fn mission_cancel_is_terminal_safe_and_actor_attributed() {
+        let temp_dir = tempdir().expect("temporary directory should be created");
+        let workspace = WorkspacePath::new(temp_dir.path());
+
+        create_mission(&workspace, "halted", "Halted mission", "Objective")
+            .await
+            .expect("mission should be created");
+        let cancelled = MissionMutationService::new(&workspace)
+            .with_actor(ActorId::new("person:pedro"))
+            .cancel_mission("halted")
+            .await
+            .expect("draft mission should cancel");
+        assert_eq!(cancelled.status, MissionStatus::Cancelled);
+
+        let repeat = cancel_mission(&workspace, "halted")
+            .await
+            .expect("cancel should stay idempotent");
+        assert_eq!(repeat.status, MissionStatus::Cancelled);
+
+        let (entries, _) = LedgerReader::new(temp_dir.path().to_path_buf())
+            .read_from(Default::default())
+            .await
+            .expect("ledger should be readable");
+        let cancel_entry = entries
+            .iter()
+            .find(|entry| {
+                entry.primitive_type == "mission"
+                    && entry.primitive_id == "halted"
+                    && entry.op == LedgerOp::Cancel
+            })
+            .expect("cancel ledger entry should exist");
+        assert_eq!(cancel_entry.actor, ActorId::new("person:pedro"));
+    }
+
+    #[tokio::test]
+    async fn completed_mission_cannot_be_cancelled() {
+        let temp_dir = tempdir().expect("temporary directory should be created");
+        let workspace = WorkspacePath::new(temp_dir.path());
+
+        create_mission(&workspace, "done", "Done mission", "Objective")
+            .await
+            .expect("mission should be created");
+        plan_mission(
+            &workspace,
+            "done",
+            vec![MissionMilestoneInput {
+                id: "only".into(),
+                title: "Only milestone".into(),
+                description: None,
+            }],
+        )
+        .await
+        .expect("mission should plan");
+        approve_mission(&workspace, "done")
+            .await
+            .expect("mission should approve");
+        start_mission(&workspace, "done")
+            .await
+            .expect("mission should start");
+        claim_thread(&workspace, "done-only", ActorId::new("agent:cursor"))
+            .await
+            .expect("thread should claim");
+        complete_thread(&workspace, "done-only")
+            .await
+            .expect("thread should complete");
+        validate_mission(&workspace, "done")
+            .await
+            .expect("mission should validate");
+        complete_mission(&workspace, "done")
+            .await
+            .expect("mission should complete");
+
+        let error = cancel_mission(&workspace, "done")
+            .await
+            .expect_err("completed mission should reject cancellation");
+        assert!(error.to_string().contains("cannot be cancelled"));
     }
 
     #[tokio::test]

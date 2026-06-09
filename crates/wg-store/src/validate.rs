@@ -98,6 +98,129 @@ pub fn validate_primitive(registry: &Registry, primitive: &StoredPrimitive) -> R
     Ok(())
 }
 
+/// One repairable frontmatter contract issue found on a stored primitive.
+///
+/// Lint issues use a warning-first posture: they surface schema drift on
+/// already-persisted markdown without rejecting reads, so operators can repair
+/// hand-edited documents before stricter write validation is ever involved.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FrontmatterLintIssue {
+    /// Affected primitive in `<type>/<id>` form.
+    pub reference: String,
+    /// Affected frontmatter field, when the issue is field-scoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Human-readable description of the contract drift.
+    pub reason: String,
+    /// Actionable repair guidance.
+    pub fix: String,
+}
+
+/// Collects every frontmatter contract drift issue on a stored primitive.
+///
+/// Unlike [`validate_primitive`], which fails fast on the first violation so
+/// writes stay strict, this lint pass never fails and reports all repairable
+/// issues at once. It exists for hygiene surfaces such as `workgraph status`.
+#[must_use]
+pub fn lint_primitive(
+    registry: &Registry,
+    primitive: &StoredPrimitive,
+) -> Vec<FrontmatterLintIssue> {
+    let reference = format!(
+        "{}/{}",
+        primitive.frontmatter.r#type, primitive.frontmatter.id
+    );
+    let mut issues = Vec::new();
+
+    for reserved in ["type", "id", "title"] {
+        if primitive.frontmatter.extra_fields.contains_key(reserved) {
+            issues.push(FrontmatterLintIssue {
+                reference: reference.clone(),
+                field: Some(reserved.to_owned()),
+                reason: format!("duplicates reserved field '{reserved}'"),
+                fix: format!("remove the extra '{reserved}' key from frontmatter"),
+            });
+        }
+    }
+
+    let Some(primitive_type) = registry.get_type(&primitive.frontmatter.r#type) else {
+        issues.push(FrontmatterLintIssue {
+            reference,
+            field: None,
+            reason: format!(
+                "primitive type '{}' is not registered",
+                primitive.frontmatter.r#type
+            ),
+            fix: "register the type or migrate the document to a registered primitive type"
+                .to_owned(),
+        });
+        return issues;
+    };
+
+    let known_fields = primitive_type
+        .fields
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect::<BTreeSet<_>>();
+
+    for definition in &primitive_type.fields {
+        if definition.required {
+            let is_present = match definition.name.as_str() {
+                "type" => has_text(&primitive.frontmatter.r#type),
+                "id" => has_text(&primitive.frontmatter.id),
+                "title" => has_text(&primitive.frontmatter.title),
+                "body" => has_text(&primitive.body),
+                field_name => primitive
+                    .frontmatter
+                    .extra_fields
+                    .get(field_name)
+                    .is_some_and(value_is_present),
+            };
+            if !is_present {
+                issues.push(FrontmatterLintIssue {
+                    reference: reference.clone(),
+                    field: Some(definition.name.clone()),
+                    reason: format!("missing required field '{}'", definition.name),
+                    fix: format!(
+                        "add '{}' as described by `workgraph schema {}`",
+                        definition.name, primitive_type.name
+                    ),
+                });
+            }
+        }
+
+        if let Some(value) = primitive.frontmatter.extra_fields.get(&definition.name) {
+            if let Err(message) = validate_field_shape(definition, value) {
+                issues.push(FrontmatterLintIssue {
+                    reference: reference.clone(),
+                    field: Some(definition.name.clone()),
+                    reason: format!("invalid field '{}': {message}", definition.name),
+                    fix: format!(
+                        "repair '{}' to match `workgraph schema {}`",
+                        definition.name, primitive_type.name
+                    ),
+                });
+            }
+        }
+    }
+
+    for field_name in primitive.frontmatter.extra_fields.keys() {
+        if !known_fields.contains(field_name.as_str()) {
+            issues.push(FrontmatterLintIssue {
+                reference: reference.clone(),
+                field: Some(field_name.clone()),
+                reason: format!("unknown field '{field_name}' is not part of the schema"),
+                fix: format!(
+                    "remove or migrate '{}'; inspect `workgraph schema {}` for the canonical contract",
+                    field_name, primitive_type.name
+                ),
+            });
+        }
+    }
+
+    issues
+}
+
 /// Validates a primitive loaded from disk and rewrites validation failures as store errors.
 pub(crate) fn validate_loaded_primitive(
     path: &std::path::Path,
@@ -376,6 +499,88 @@ mod tests {
 
         super::validate_primitive(&person_registry(), &primitive)
             .expect("typed repeated references should validate");
+    }
+
+    #[test]
+    fn lint_primitive_reports_all_drift_issues_with_fixes() {
+        let primitive = StoredPrimitive {
+            frontmatter: PrimitiveFrontmatter {
+                r#type: "person".to_owned(),
+                id: "pedro".to_owned(),
+                title: "Pedro".to_owned(),
+                extra_fields: BTreeMap::from([
+                    ("nickname".to_owned(), Value::String("ped".to_owned())),
+                    (
+                        "team_ids".to_owned(),
+                        Value::String("team/platform".to_owned()),
+                    ),
+                ]),
+            },
+            body: String::new(),
+        };
+
+        let issues = super::lint_primitive(&person_registry(), &primitive);
+        assert_eq!(issues.len(), 2);
+        assert!(issues.iter().all(|issue| issue.reference == "person/pedro"));
+        let shape_issue = issues
+            .iter()
+            .find(|issue| issue.field.as_deref() == Some("team_ids"))
+            .expect("repeated-field shape drift should be reported");
+        assert!(shape_issue.reason.contains("invalid field"));
+        assert!(shape_issue.fix.contains("workgraph schema person"));
+        let unknown_issue = issues
+            .iter()
+            .find(|issue| issue.field.as_deref() == Some("nickname"))
+            .expect("unknown field drift should be reported");
+        assert!(unknown_issue.reason.contains("unknown field"));
+    }
+
+    #[test]
+    fn lint_primitive_reports_missing_required_and_unregistered_types() {
+        let missing_status = StoredPrimitive {
+            frontmatter: PrimitiveFrontmatter {
+                r#type: "decision".to_owned(),
+                id: "missing-status".to_owned(),
+                title: "Missing status".to_owned(),
+                extra_fields: BTreeMap::new(),
+            },
+            body: "## Context\n\nNeeds a status field.\n".to_owned(),
+        };
+        let issues = super::lint_primitive(&decision_registry(), &missing_status);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].field.as_deref(), Some("status"));
+        assert!(issues[0].reason.contains("missing required field"));
+
+        let unregistered = StoredPrimitive {
+            frontmatter: PrimitiveFrontmatter {
+                r#type: "mystery".to_owned(),
+                id: "x".to_owned(),
+                title: "X".to_owned(),
+                extra_fields: BTreeMap::new(),
+            },
+            body: String::new(),
+        };
+        let issues = super::lint_primitive(&decision_registry(), &unregistered);
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].reason.contains("not registered"));
+    }
+
+    #[test]
+    fn lint_primitive_returns_no_issues_for_clean_documents() {
+        let primitive = StoredPrimitive {
+            frontmatter: PrimitiveFrontmatter {
+                r#type: "person".to_owned(),
+                id: "pedro".to_owned(),
+                title: "Pedro".to_owned(),
+                extra_fields: BTreeMap::from([(
+                    "team_ids".to_owned(),
+                    Value::Sequence(vec![Value::String("team/platform".to_owned())]),
+                )]),
+            },
+            body: String::new(),
+        };
+
+        assert!(super::lint_primitive(&person_registry(), &primitive).is_empty());
     }
 
     #[test]
