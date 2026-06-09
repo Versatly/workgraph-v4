@@ -58,7 +58,7 @@ pub fn failure(command: Option<&str>, error: &anyhow::Error) -> ErrorEnvelope {
         schema_version: AGENT_SCHEMA_VERSION,
         success: false,
         command: command.unwrap_or("unknown").to_owned(),
-        error: error.to_string(),
+        error: format!("{error:#}"),
         fix: classify_fix(command, error),
     }
 }
@@ -122,6 +122,17 @@ fn fix_for_clap_error(command: Option<&str>, _error: &clap::Error) -> String {
         Some("whoami") => "workgraph whoami",
         Some("claim") => "workgraph claim <thread-id>",
         Some("complete") => "workgraph complete <thread-id>",
+        Some("mission_create") => {
+            "workgraph mission create --title \"<title>\" --objective \"<objective>\""
+        }
+        Some("mission_plan") => {
+            "workgraph mission plan <mission-id> --milestone <milestone-id>=\"<title>\""
+        }
+        Some("mission_approve") => "workgraph mission approve <mission-id>",
+        Some("mission_start") => "workgraph mission start <mission-id>",
+        Some("mission_validate") => "workgraph mission validate <mission-id>",
+        Some("mission_complete") => "workgraph mission complete <mission-id>",
+        Some("mission_cancel") => "workgraph mission cancel <mission-id>",
         Some("run_create") => "workgraph run create --title \"<title>\" --thread-id <thread-id>",
         Some("run_start") => "workgraph run start <run-id>",
         Some("run_complete") => "workgraph run complete <run-id> --summary \"<summary>\"",
@@ -187,6 +198,17 @@ fn default_fix(command: Option<&str>) -> &'static str {
         Some("status") => "workgraph status",
         Some("claim") => "workgraph claim <thread-id>",
         Some("complete") => "workgraph complete <thread-id>",
+        Some("mission_create") => {
+            "workgraph mission create --title \"<title>\" --objective \"<objective>\""
+        }
+        Some("mission_plan") => {
+            "workgraph mission plan <mission-id> --milestone <milestone-id>=\"<title>\""
+        }
+        Some("mission_approve") => "workgraph mission approve <mission-id>",
+        Some("mission_start") => "workgraph mission start <mission-id>",
+        Some("mission_validate") => "workgraph mission validate <mission-id>",
+        Some("mission_complete") => "workgraph mission complete <mission-id>",
+        Some("mission_cancel") => "workgraph mission cancel <mission-id>",
         Some("run_create") => "workgraph run create --title \"<title>\" --thread-id <thread-id>",
         Some("run_start") => "workgraph run start <run-id>",
         Some("run_complete") => "workgraph run complete <run-id>",

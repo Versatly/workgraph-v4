@@ -69,7 +69,7 @@ pub fn render_failure(command: Option<&str>, error: &anyhow::Error, fix: &str) -
             .map(|command| format!(": {command}"))
             .unwrap_or_default()
     );
-    let _ = writeln!(rendered, "{}", error);
+    let _ = writeln!(rendered, "{error:#}");
     let _ = writeln!(rendered);
     let _ = writeln!(rendered, "Fix:");
     let _ = writeln!(rendered, "- {fix}");
